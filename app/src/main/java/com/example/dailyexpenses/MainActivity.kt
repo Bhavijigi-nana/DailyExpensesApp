@@ -16,6 +16,7 @@ import com.example.dailyexpenses.ui.theme.DailyExpensesTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             DailyExpensesTheme {   // your template's theme name
                 AppRoot()

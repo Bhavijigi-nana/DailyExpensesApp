@@ -15,11 +15,15 @@ data class Expense(
 
 @Dao
 interface ExpenseDao {
-    @Insert suspend fun insert(e: Expense)
+    @Insert suspend fun insert(e: Expense): Long
+    @Update suspend fun update(e: Expense)
     @Delete suspend fun delete(e: Expense)
 
     @Query("SELECT * FROM expenses WHERE date BETWEEN :start AND :end ORDER BY date, id")
     fun forMonth(start: String, end: String): Flow<List<Expense>>
+
+    @Query("SELECT * FROM expenses WHERE date = :date ORDER BY id DESC")
+    fun forDay(date: String): Flow<List<Expense>>
 }
 
 @Database(entities = [Expense::class], version = 1)

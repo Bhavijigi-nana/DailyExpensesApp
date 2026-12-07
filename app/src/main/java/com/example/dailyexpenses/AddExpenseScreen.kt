@@ -1,35 +1,49 @@
 package com.example.dailyexpenses
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.dailyexpenses.viewmodel.AddExpenseViewModel
+import com.example.dailyexpenses.viewmodel.AddForm
 import com.example.dailyexpenses.viewmodel.AddUiState
-import java.time.Instant
+import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 @Composable
-fun AddExpenseScreen(vm: AddExpenseViewModel = viewModel()) {
+fun AddExpenseScreen(snackbar: SnackbarHostState, vm: AddExpenseViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(vm) {
+        vm.messages.collect { launch { snackbar.show(it) } }
+    }
+
     AddExpenseContent(
         state = state,
         onDate = vm::onDate,
         onCategory = vm::onCategory,
         onAmount = vm::onAmount,
         onRemark = vm::onRemark,
-        onSave = vm::save,
-        onMessageShown = vm::messageShown
+        onConvert = vm::onConvert,
+        onForeignCurrency = vm::onForeignCurrency,
+        onForeignAmount = vm::onForeignAmount,
+        onRate = vm::onRate,
+        onSave = vm::save
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddExpenseContent(
     state: AddUiState,
@@ -37,68 +51,135 @@ private fun AddExpenseContent(
     onCategory: (String) -> Unit,
     onAmount: (String) -> Unit,
     onRemark: (String) -> Unit,
-    onSave: () -> Unit,
-    onMessageShown: () -> Unit
+    onConvert: (Boolean) -> Unit,
+    onForeignCurrency: (String) -> Unit,
+    onForeignAmount: (String) -> Unit,
+    onRate: (String) -> Unit,
+    onSave: () -> Unit
 ) {
-    val snackbar = remember { SnackbarHostState() }
-    var showPicker by remember { mutableStateOf(false) }   // purely visual state stays in the View
-    var menuOpen by remember { mutableStateOf(false) }
+    val f = state.form
+    val cur = state.currency
+    val amountFocus = remember { FocusRequester() }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); onMessageShown() }
-    }
+    // Put the cursor in the amount box right away - it's what you type most.
+    LaunchedEffect(Unit) { runCatching { amountFocus.requestFocus() } }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-        Column(
-            Modifier.padding(padding).padding(16.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        DateSelector(f.date, onDate)
+
+        if (!f.convert) {
+            AmountField(
+                value = f.amount, onValueChange = onAmount, currency = cur,
+                onDone = onSave,
+                modifier = Modifier.fillMaxWidth().focusRequester(amountFocus)
+            )
+        } else {
+            ConverterCard(f, cur, onForeignCurrency, onForeignAmount, onRate, onSave, Modifier.focusRequester(amountFocus))
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Paid in another currency",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(checked = f.convert, onCheckedChange = onConvert)
+        }
+
+        Text("Category", style = MaterialTheme.typography.titleSmall)
+        CategoryGrid(selected = f.category, onSelect = onCategory)
+
+        OutlinedTextField(
+            value = f.remark, onValueChange = onRemark,
+            label = { Text("Note (optional)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+
+        val saveAmount = f.finalAmount
+        Button(
+            onClick = onSave,
+            enabled = saveAmount != null,
+            modifier = Modifier.fillMaxWidth().height(56.dp)
         ) {
-            Text("Add expense", style = MaterialTheme.typography.headlineSmall)
-
-            OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Date: ${state.date}")
-            }
-
-            Box {
-                OutlinedButton(onClick = { menuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Category: ${state.category}")
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    CATEGORIES.forEach { c ->
-                        DropdownMenuItem(text = { Text(c) }, onClick = { onCategory(c); menuOpen = false })
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = state.amount, onValueChange = onAmount,
-                label = { Text("Amount") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true, modifier = Modifier.fillMaxWidth()
+            Icon(Icons.Filled.Check, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (saveAmount != null) "Save ${formatMoney(saveAmount, cur)}" else "Save",
+                style = MaterialTheme.typography.titleMedium
             )
-            OutlinedTextField(
-                value = state.remark, onValueChange = onRemark,
-                label = { Text("Remark (optional)") }, modifier = Modifier.fillMaxWidth()
+        }
+
+        // What's already logged for the chosen day
+        HorizontalDivider()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Spent ${friendlyDate(f.date).lowercaseIfRelative()}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(formatMoney(state.dayTotal, cur), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (state.dayEntries.isEmpty()) {
+            Text(
+                "Nothing logged yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        } else {
+            Column {
+                state.dayEntries.forEach { ExpenseRow(it, cur, horizontalPadding = 0.dp) }
+            }
         }
     }
+}
 
-    if (showPicker) {
-        val picker = rememberDatePickerState(
-            initialSelectedDateMillis = state.date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        )
-        DatePickerDialog(
-            onDismissRequest = { showPicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    picker.selectedDateMillis?.let {
-                        onDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate())
+private fun String.lowercaseIfRelative() =
+    if (this == "Today" || this == "Yesterday") lowercase() else "on $this"
+
+@Composable
+private fun ConverterCard(
+    f: AddForm,
+    home: CurrencyOption,
+    onForeignCurrency: (String) -> Unit,
+    onForeignAmount: (String) -> Unit,
+    onRate: (String) -> Unit,
+    onSave: () -> Unit,
+    focusModifier: Modifier
+) {
+    val foreign = currencyFor(f.foreignCode)
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box {
+                    OutlinedButton(onClick = { menuOpen = true }) {
+                        Text(foreign.code)
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose currency")
                     }
-                    showPicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = picker) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        CURRENCIES.filter { it.code != home.code }.forEach { c ->
+                            DropdownMenuItem(
+                                text = { Text("${c.code} – ${c.name}") },
+                                onClick = { onForeignCurrency(c.code); menuOpen = false }
+                            )
+                        }
+                    }
+                }
+                AmountField(
+                    value = f.foreignAmount, onValueChange = onForeignAmount, currency = foreign,
+                    label = "Amount paid", large = false,
+                    modifier = Modifier.weight(1f).then(focusModifier)
+                )
+            }
+            AmountField(
+                value = f.rate, onValueChange = onRate, currency = home,
+                label = "1 ${foreign.code} = ? ${home.code}", maxDecimals = 4, large = false,
+                onDone = onSave, modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                f.converted?.let { "= ${formatMoney(it, home)}" } ?: "Enter the amount and today's rate",
+                style = MaterialTheme.typography.titleLarge
+            )
+        }
     }
 }
