@@ -1,16 +1,27 @@
 package com.example.dailyexpenses.viewmodel
 
 import android.app.Application
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.provider.BaseColumns
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dailyexpenses.*
 import com.example.dailyexpenses.model.ExpenseRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 
 data class DayGroup(val date: LocalDate, val total: Double, val items: List<Expense>)
 
@@ -27,6 +38,37 @@ data class MonthUiState(
     val selectedDate: String? = null,
     val currency: CurrencyOption = CURRENCIES[0]
 )
+
+const val EXPORT_NAME = "Expenses.xlsx"
+
+/**
+ * Every month with spending on one sheet, oldest first, in the table-view layout:
+ * header once, then per month a row per day, a bold total row, and a blank row before the next month.
+ * Returns the rows (empty cell = null) and which rows are bold.
+ */
+internal fun allMonthsRows(all: List<Expense>): Pair<List<List<Any?>>, Set<Int>> {
+    fun round(v: Double) = Math.round(v * 100) / 100.0   // no 462.49999 from summing doubles
+    fun blankIfZero(v: Double) = if (v == 0.0) null else round(v)
+
+    val rows = mutableListOf<List<Any?>>(listOf("Date") + CATEGORIES + listOf("Total", "Remarks"))
+    val bold = mutableSetOf(0)
+    all.groupBy { YearMonth.from(LocalDate.parse(it.date)) }.toSortedMap().forEach { (month, list) ->
+        if (rows.size > 1) rows += emptyList<Any?>()
+        val grid = buildGrid(list)
+        val remarks = list.filter { it.remark.isNotBlank() }.groupBy({ it.date }, { it.remark })
+        for (day in 1..month.lengthOfMonth()) {
+            val date = month.atDay(day)
+            val m = grid[date.toString()].orEmpty()
+            rows += listOf<Any?>(date) + CATEGORIES.map { blankIfZero(m[it] ?: 0.0) } +
+                listOf(blankIfZero(m.values.sum()), remarks[date.toString()]?.joinToString(", "))
+        }
+        bold += rows.size
+        rows += listOf<Any?>("Total ${month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))}") +
+            CATEGORIES.map { c -> round(list.filter { it.category == c }.sumOf { it.amount }) } +
+            listOf(round(list.sumOf { it.amount }), null)
+    }
+    return rows to bold
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MonthViewModel(app: Application) : AndroidViewModel(app) {
@@ -80,6 +122,38 @@ class MonthViewModel(app: Application) : AndroidViewModel(app) {
     fun update(e: Expense) = viewModelScope.launch {
         repo.update(e)
         _messages.send(UiMessage("Changes saved"))
+    }
+
+    /**
+     * Android 10+: writes Downloads/Expenses.xlsx, replacing the copy this app saved last time.
+     * The app only sees its own files there, so after a reinstall you'd get "Expenses (1).xlsx" once.
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    fun exportToDownloads() = writeExport("Saved to Downloads", mode = "wt") { r ->
+        val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        r.query(downloads, arrayOf(BaseColumns._ID), "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf(EXPORT_NAME), null)
+            ?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(downloads, c.getLong(0)) else null }
+            ?: r.insert(downloads, ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, EXPORT_NAME)
+                put(MediaStore.MediaColumns.MIME_TYPE, XLSX_MIME)
+            })
+    }
+
+    /** Older Android: writes to the new file the user picked on the "Save as" screen. */
+    fun export(uri: Uri) = writeExport("Exported", mode = "w") { uri }
+
+    // mode "wt" truncates: an existing file that's shorter after rewriting must not keep old bytes (corrupt zip).
+    private fun writeExport(done: String, mode: String, target: (ContentResolver) -> Uri?) = viewModelScope.launch {
+        val msg = withContext(Dispatchers.IO) {
+            val all = repo.all()
+            if (all.isEmpty()) return@withContext "Nothing to export yet"
+            runCatching {
+                val (rows, bold) = allMonthsRows(all)
+                val r = getApplication<Application>().contentResolver
+                r.openOutputStream(target(r)!!, mode)!!.use { writeXlsx(it, "Expenses", rows, bold) }
+            }.fold({ "$done: $EXPORT_NAME" }, { "Couldn't save the file" })
+        }
+        _messages.send(UiMessage(msg))
     }
 
     fun delete(e: Expense) = viewModelScope.launch {

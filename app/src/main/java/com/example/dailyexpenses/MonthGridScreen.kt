@@ -1,5 +1,8 @@
 package com.example.dailyexpenses
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.*
@@ -31,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.dailyexpenses.viewmodel.EXPORT_NAME
 import com.example.dailyexpenses.viewmodel.MonthUiState
 import com.example.dailyexpenses.viewmodel.MonthViewModel
 import kotlinx.coroutines.launch
@@ -47,8 +52,19 @@ fun MonthGridScreen(snackbar: SnackbarHostState, vm: MonthViewModel = viewModel(
         vm.messages.collect { launch { snackbar.show(it) } }
     }
 
+    // Android 8-9 can't write to Downloads without a storage permission, so they get the "Save as" screen.
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(XLSX_MIME)) { uri ->
+        uri?.let(vm::export)
+    }
+
     Column(Modifier.fillMaxSize()) {
-        MonthHeader(state, tableView, vm::prevMonth, vm::nextMonth) { tableView = !tableView }
+        MonthHeader(
+            state, tableView, vm::prevMonth, vm::nextMonth,
+            onExport = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) vm.exportToDownloads()
+                else exportLauncher.launch(EXPORT_NAME)
+            }
+        ) { tableView = !tableView }
         when {
             state.expenses.isEmpty() -> EmptyMonth(state)
             tableView -> MonthTable(state, onSelect = vm::selectDate)
@@ -89,6 +105,7 @@ private fun MonthHeader(
     tableView: Boolean,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    onExport: () -> Unit,
     onToggleView: () -> Unit
 ) {
     Row(
@@ -106,6 +123,9 @@ private fun MonthHeader(
         )
         IconButton(onClick = onNext) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month")
+        }
+        IconButton(onClick = onExport) {
+            Icon(Icons.Filled.FileDownload, contentDescription = "Download all months as Excel file")
         }
         IconButton(onClick = onToggleView) {
             if (tableView) Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = "Show as list")

@@ -24,6 +24,9 @@ interface ExpenseDao {
 
     @Query("SELECT * FROM expenses WHERE date = :date ORDER BY id DESC")
     fun forDay(date: String): Flow<List<Expense>>
+
+    @Query("SELECT * FROM expenses ORDER BY date, id")
+    suspend fun all(): List<Expense>
 }
 
 @Database(entities = [Expense::class], version = 1)
