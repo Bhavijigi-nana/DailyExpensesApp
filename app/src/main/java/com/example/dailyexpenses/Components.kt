@@ -3,6 +3,7 @@ package com.example.dailyexpenses
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -65,31 +67,139 @@ fun CategoryIcon(category: String, size: Dp = 40.dp) {
     }
 }
 
-/** All categories as big tappable tiles, 4 per row. */
+/** What the Add screen can do to the category list; null elsewhere (pick only). */
+class CategoryEditing(
+    val onAdd: (String) -> Unit,
+    val onRename: (old: String, new: String) -> Unit,
+    val onDelete: (String) -> Unit
+)
+
+/**
+ * All categories as big tappable tiles, 4 per row. With [editing]: a "+" tile at the end,
+ * and long-press on a tile (except "Others") to rename or delete it.
+ */
 @Composable
-fun CategoryGrid(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+fun CategoryGrid(
+    categories: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    editing: CategoryEditing? = null
+) {
     val perRow = 4
+    var adding by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    val tiles: List<String?> = if (editing != null) categories + null else categories  // null = the "+" tile
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CATEGORIES.chunked(perRow).forEach { row ->
+        tiles.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { c ->
-                    CategoryTile(c, c == selected, { onSelect(c) }, Modifier.weight(1f))
+                    if (c == null) AddCategoryTile({ adding = true }, Modifier.weight(1f))
+                    else CategoryTile(
+                        c, c == selected, { onSelect(c) },
+                        onLongClick = if (editing != null && c != FALLBACK_CATEGORY) ({ managing = c }) else null,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
+    if (editing == null) return
+
+    if (adding) {
+        CategoryNameDialog("New category", "", categories, "Add", onDismiss = { adding = false }) {
+            editing.onAdd(it); adding = false
+        }
+    }
+    managing?.let { c ->
+        AlertDialog(
+            onDismissRequest = { managing = null },
+            title = { Text(c) },
+            text = { Text("Rename this category, or delete it. If you delete it, its expenses move to $FALLBACK_CATEGORY.") },
+            confirmButton = { TextButton(onClick = { managing = null; renaming = c }) { Text("Rename") } },
+            dismissButton = {
+                TextButton(
+                    onClick = { managing = null; editing.onDelete(c) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            }
+        )
+    }
+    renaming?.let { old ->
+        CategoryNameDialog("Rename category", old, categories - old, "Save", onDismiss = { renaming = null }) {
+            editing.onRename(old, it); renaming = null
+        }
+    }
 }
 
 @Composable
-private fun CategoryTile(name: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val s = categoryStyle(name)
+private fun AddCategoryTile(onClick: () -> Unit, modifier: Modifier) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.height(68.dp)
+    ) {
+        Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(4.dp))
+            Text("Add new", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun CategoryNameDialog(
+    title: String,
+    initial: String,
+    existing: List<String>,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onDone: (String) -> Unit
+) {
+    var name by remember { mutableStateOf(initial) }
+    val clean = cleanCategoryName(name, existing)
+    val duplicate = name.isNotBlank() && clean == null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { if (it.length <= MAX_CATEGORY_LEN) name = it },
+                label = { Text("Name") },
+                singleLine = true,
+                isError = duplicate,
+                supportingText = { if (duplicate) Text("You already have this category") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { clean?.let(onDone) })
+            )
+        },
+        confirmButton = { TextButton(onClick = { clean?.let(onDone) }, enabled = clean != null) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun CategoryTile(
+    name: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier
+) {
+    val s = categoryStyle(name)
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        shape = shape,
         color = if (isSelected) s.color.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         border = if (isSelected) BorderStroke(2.dp, s.color) else null,
-        modifier = modifier.height(68.dp).semantics { selected = isSelected }
+        modifier = modifier.height(68.dp).clip(shape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Rename or delete" })
+            .semantics { selected = isSelected }
     ) {
         Column(
             Modifier.padding(4.dp),

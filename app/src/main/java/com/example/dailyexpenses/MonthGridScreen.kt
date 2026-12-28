@@ -91,6 +91,7 @@ fun MonthGridScreen(snackbar: SnackbarHostState, vm: MonthViewModel = viewModel(
             EditExpenseSheet(
                 expense = e,
                 currency = state.currency,
+                categories = state.categories,
                 onSave = { vm.update(it); editingId = null },
                 onDelete = { vm.delete(it); editingId = null },
                 onDismiss = { editingId = null }
@@ -280,7 +281,7 @@ private fun MonthTable(state: MonthUiState, onSelect: (String?) -> Unit) {
             Column(Modifier.horizontalScroll(rememberScrollState())) {
                 Row {
                     Cell("Date", DATE_W, bold = true, background = header)
-                    CATEGORIES.forEach { Cell(it, CELL_W, bold = true, background = header) }
+                    state.categories.forEach { Cell(it, CELL_W, bold = true, background = header) }
                     Cell("Total", CELL_W, bold = true, background = header)
                     Cell("Remarks", REMARK_W, bold = true, background = header)
                 }
@@ -291,7 +292,7 @@ private fun MonthTable(state: MonthUiState, onSelect: (String?) -> Unit) {
                     val bg = if (key == today) todayBg else Color.Transparent
                     Row {
                         Cell(d.format(tableDayFmt), DATE_W, background = bg, onClick = { onSelect(key) })
-                        CATEGORIES.forEach { c ->
+                        state.categories.forEach { c ->
                             Cell(num(dayMap[c] ?: 0.0, blankIfZero = true), CELL_W, background = bg, onClick = { onSelect(key) })
                         }
                         Cell(num(dayMap.values.sum(), blankIfZero = true), CELL_W, bold = true, background = bg)
@@ -300,7 +301,7 @@ private fun MonthTable(state: MonthUiState, onSelect: (String?) -> Unit) {
                 }
                 Row {
                     Cell("Total", DATE_W, bold = true, background = header)
-                    CATEGORIES.forEach { c -> Cell(num(state.categoryTotals[c] ?: 0.0), CELL_W, bold = true, background = header) }
+                    state.categories.forEach { c -> Cell(num(state.categoryTotals[c] ?: 0.0), CELL_W, bold = true, background = header) }
                     Cell(num(state.grandTotal), CELL_W, bold = true, background = header)
                     Cell("", REMARK_W, background = header)
                 }
@@ -337,6 +338,7 @@ private fun DayDialog(
 private fun EditExpenseSheet(
     expense: Expense,
     currency: CurrencyOption,
+    categories: List<String>,
     onSave: (Expense) -> Unit,
     onDelete: (Expense) -> Unit,
     onDismiss: () -> Unit
@@ -355,7 +357,7 @@ private fun EditExpenseSheet(
             Text("Edit expense", style = MaterialTheme.typography.titleLarge)
             DateSelector(date) { date = it }
             AmountField(amount, { amount = it }, currency, Modifier.fillMaxWidth())
-            CategoryGrid(category, { category = it })
+            CategoryGrid(categories, category, { category = it })
             OutlinedTextField(
                 value = remark, onValueChange = { remark = it },
                 label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()

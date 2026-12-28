@@ -34,6 +34,7 @@ fun AddExpenseScreen(snackbar: SnackbarHostState, vm: AddExpenseViewModel = view
         state = state,
         onDate = vm::onDate,
         onCategory = vm::onCategory,
+        categoryEditing = remember(vm) { CategoryEditing(vm::addCategory, vm::renameCategory, vm::deleteCategory) },
         onAmount = vm::onAmount,
         onRemark = vm::onRemark,
         onConvert = vm::onConvert,
@@ -49,6 +50,7 @@ private fun AddExpenseContent(
     state: AddUiState,
     onDate: (LocalDate) -> Unit,
     onCategory: (String) -> Unit,
+    categoryEditing: CategoryEditing,
     onAmount: (String) -> Unit,
     onRemark: (String) -> Unit,
     onConvert: (Boolean) -> Unit,
@@ -90,7 +92,12 @@ private fun AddExpenseContent(
         }
 
         Text("Category", style = MaterialTheme.typography.titleSmall)
-        CategoryGrid(selected = f.category, onSelect = onCategory)
+        CategoryGrid(state.categories, selected = f.category, onSelect = onCategory, editing = categoryEditing)
+        Text(
+            "Long-press a category to rename or delete it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         OutlinedTextField(
             value = f.remark, onValueChange = onRemark,

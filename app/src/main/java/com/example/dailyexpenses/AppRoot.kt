@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.outlined.Settings
@@ -27,7 +28,7 @@ fun AppRoot() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Daily Expenses") },
+                title = { Text("spend-da-money") },
                 actions = {
                     TextButton(onClick = { showCurrency = true }) {
                         Icon(Icons.Outlined.Settings, contentDescription = null)
@@ -49,11 +50,20 @@ fun AppRoot() {
                     icon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null) },
                     label = { Text("Month") }
                 )
+                NavigationBarItem(
+                    selected = tab == 2, onClick = { tab = 2 },
+                    icon = { Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null) },
+                    label = { Text("Trends") }
+                )
             }
         }
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            if (tab == 0) AddExpenseScreen(snackbar) else MonthGridScreen(snackbar)
+            when (tab) {
+                0 -> AddExpenseScreen(snackbar)
+                1 -> MonthGridScreen(snackbar)
+                else -> TrendsScreen(onOpenMonth = { tab = 1 })
+            }
         }
     }
 

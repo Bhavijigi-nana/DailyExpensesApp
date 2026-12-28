@@ -1,4 +1,4 @@
-package com.example.dailyexpenses
+﻿package com.example.dailyexpenses
 
 import com.example.dailyexpenses.viewmodel.allMonthsRows
 import org.junit.Assert.assertEquals
@@ -21,7 +21,7 @@ class MonthExportTest {
     )
 
     @Test fun allMonthsStackedOldestFirst() {
-        val (rows, bold) = allMonthsRows(all)
+        val (rows, bold) = allMonthsRows(all, CATEGORIES)
         // header, Jan's 31 days, Jan total, blank, Mar's 31 days, Mar total
         assertEquals(1 + 31 + 1 + 1 + 31 + 1, rows.size)
         assertEquals(setOf(0, 32, 65), bold)
@@ -41,7 +41,7 @@ class MonthExportTest {
     }
 
     @Test fun writesValidXlsxPackage() {
-        val (rows, bold) = allMonthsRows(all)
+        val (rows, bold) = allMonthsRows(all, CATEGORIES)
         val bytes = ByteArrayOutputStream().also { writeXlsx(it, "Expenses", rows, bold) }.toByteArray()
         File("build/test-xlsx").mkdirs(); File("build/test-xlsx/Expenses.xlsx").writeBytes(bytes)  // for manual checks
 

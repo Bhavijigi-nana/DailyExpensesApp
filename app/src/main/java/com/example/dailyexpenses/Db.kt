@@ -2,6 +2,8 @@ package com.example.dailyexpenses
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "expenses")
@@ -25,11 +27,26 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE date = :date ORDER BY id DESC")
     fun forDay(date: String): Flow<List<Expense>>
 
+    @Query("UPDATE expenses SET category = :to WHERE category = :from")
+    suspend fun moveCategory(from: String, to: String)
+
+    @Query("SELECT substr(date, 1, 7) AS month, SUM(amount) AS total FROM expenses GROUP BY month ORDER BY month")
+    fun monthTotals(): Flow<List<MonthTotal>>
+
     @Query("SELECT * FROM expenses ORDER BY date, id")
     suspend fun all(): List<Expense>
 }
 
-@Database(entities = [Expense::class], version = 1)
+data class MonthTotal(val month: String, val total: Double)  // month = "2026-11"
+
+// v2: the "Sabji" category became "Vegetables". Same table, so only the saved rows change.
+private val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("UPDATE expenses SET category = 'Vegetables' WHERE category = 'Sabji'")
+    }
+}
+
+@Database(entities = [Expense::class], version = 2)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ExpenseDao
 
@@ -37,13 +54,14 @@ abstract class AppDb : RoomDatabase() {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "expenses.db")
+                .addMigrations(MIGRATION_1_2)
                 .build().also { inst = it }
         }
     }
 }
 
 val CATEGORIES = listOf(
-    "Grocery", "Sabji", "Chicken/Fish", "Cosmetics", "Fruits", "Juices/Drink",
+    "Grocery", "Vegetables", "Chicken/Fish", "Cosmetics", "Fruits", "Juices/Drink",
     "Phone", "Petrol", "Outside Food", "Others", "Power", "School"
 )
 

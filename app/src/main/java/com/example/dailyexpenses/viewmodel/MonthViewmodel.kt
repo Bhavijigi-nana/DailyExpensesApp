@@ -36,8 +36,19 @@ data class MonthUiState(
     val byCategory: List<Pair<String, Double>> = emptyList(), // biggest first
     val dailyAverage: Double = 0.0,
     val selectedDate: String? = null,
-    val currency: CurrencyOption = CURRENCIES[0]
+    val currency: CurrencyOption = CURRENCIES[0],
+    val categories: List<String> = CATEGORIES,
+    val monthTotals: List<Pair<YearMonth, Double>> = emptyList()  // every month, first to last recorded
 )
+
+/** Monthly totals from the first to the last recorded month; a month with nothing logged counts as 0. */
+internal fun fillMonths(totals: List<MonthTotal>): List<Pair<YearMonth, Double>> {
+    if (totals.isEmpty()) return emptyList()
+    val byMonth = totals.associate { YearMonth.parse(it.month) to it.total }
+    val last = byMonth.keys.max()
+    return generateSequence(byMonth.keys.min()) { it.plusMonths(1) }.takeWhile { it <= last }
+        .map { it to (byMonth[it] ?: 0.0) }.toList()
+}
 
 const val EXPORT_NAME = "Expenses.xlsx"
 
@@ -46,11 +57,11 @@ const val EXPORT_NAME = "Expenses.xlsx"
  * header once, then per month a row per day, a bold total row, and a blank row before the next month.
  * Returns the rows (empty cell = null) and which rows are bold.
  */
-internal fun allMonthsRows(all: List<Expense>): Pair<List<List<Any?>>, Set<Int>> {
+internal fun allMonthsRows(all: List<Expense>, categories: List<String>): Pair<List<List<Any?>>, Set<Int>> {
     fun round(v: Double) = Math.round(v * 100) / 100.0   // no 462.49999 from summing doubles
     fun blankIfZero(v: Double) = if (v == 0.0) null else round(v)
 
-    val rows = mutableListOf<List<Any?>>(listOf("Date") + CATEGORIES + listOf("Total", "Remarks"))
+    val rows = mutableListOf<List<Any?>>(listOf("Date") + categories + listOf("Total", "Remarks"))
     val bold = mutableSetOf(0)
     all.groupBy { YearMonth.from(LocalDate.parse(it.date)) }.toSortedMap().forEach { (month, list) ->
         if (rows.size > 1) rows += emptyList<Any?>()
@@ -59,12 +70,12 @@ internal fun allMonthsRows(all: List<Expense>): Pair<List<List<Any?>>, Set<Int>>
         for (day in 1..month.lengthOfMonth()) {
             val date = month.atDay(day)
             val m = grid[date.toString()].orEmpty()
-            rows += listOf<Any?>(date) + CATEGORIES.map { blankIfZero(m[it] ?: 0.0) } +
+            rows += listOf<Any?>(date) + categories.map { blankIfZero(m[it] ?: 0.0) } +
                 listOf(blankIfZero(m.values.sum()), remarks[date.toString()]?.joinToString(", "))
         }
         bold += rows.size
         rows += listOf<Any?>("Total ${month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))}") +
-            CATEGORIES.map { c -> round(list.filter { it.category == c }.sumOf { it.amount }) } +
+            categories.map { c -> round(list.filter { it.category == c }.sumOf { it.amount }) } +
             listOf(round(list.sumOf { it.amount }), null)
     }
     return rows to bold
@@ -84,8 +95,10 @@ class MonthViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<MonthUiState> = combine(
         month.flatMapLatest { m -> repo.forMonth(m).map { list -> m to list } },
         selected,
-        settings.currency
-    ) { (m, list), sel, cur ->
+        settings.currency,
+        settings.categories,
+        repo.monthTotals()
+    ) { (m, list), sel, cur, cats, totals ->
         val grid = buildGrid(list)
         val total = list.sumOf { it.amount }
         val now = YearMonth.now()
@@ -101,7 +114,7 @@ class MonthViewModel(app: Application) : AndroidViewModel(app) {
             remarks = list.filter { it.remark.isNotBlank() }
                 .groupBy({ it.date }, { it.remark })
                 .mapValues { it.value.joinToString(", ") },
-            categoryTotals = CATEGORIES.associateWith { c -> grid.values.sumOf { it[c] ?: 0.0 } },
+            categoryTotals = cats.associateWith { c -> grid.values.sumOf { it[c] ?: 0.0 } },
             grandTotal = total,
             days = list.groupBy { it.date }
                 .map { (d, items) -> DayGroup(LocalDate.parse(d), items.sumOf { it.amount }, items.sortedByDescending { it.id }) }
@@ -111,12 +124,15 @@ class MonthViewModel(app: Application) : AndroidViewModel(app) {
                 .sortedByDescending { it.second },
             dailyAverage = if (daysSoFar > 0) total / daysSoFar else 0.0,
             selectedDate = sel,
-            currency = cur
+            currency = cur,
+            categories = cats,
+            monthTotals = fillMonths(totals)
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MonthUiState())
 
     fun prevMonth() = month.update { it.minusMonths(1) }
     fun nextMonth() = month.update { it.plusMonths(1) }
+    fun showMonth(m: YearMonth) { month.value = m }
     fun selectDate(d: String?) { selected.value = d }
 
     fun update(e: Expense) = viewModelScope.launch {
@@ -148,7 +164,7 @@ class MonthViewModel(app: Application) : AndroidViewModel(app) {
             val all = repo.all()
             if (all.isEmpty()) return@withContext "Nothing to export yet"
             runCatching {
-                val (rows, bold) = allMonthsRows(all)
+                val (rows, bold) = allMonthsRows(all, settings.categories.value)
                 val r = getApplication<Application>().contentResolver
                 r.openOutputStream(target(r)!!, mode)!!.use { writeXlsx(it, "Expenses", rows, bold) }
             }.fold({ "$done: $EXPORT_NAME" }, { "Couldn't save the file" })
